@@ -275,3 +275,364 @@ impl ChatRow {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::datetime::DateTimeModel;
+    use chrono::{TimeZone, Utc};
+    use sqlx::sqlite::SqlitePoolOptions;
+
+    async fn setup() -> SqlitePool {
+        let pool = SqlitePoolOptions::new()
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!().run(&pool).await.unwrap();
+        pool
+    }
+
+    fn dt(year: i32, month: u32, day: u32) -> DateTimeModel {
+        DateTimeModel(Utc.with_ymd_and_hms(year, month, day, 0, 0, 0).unwrap())
+    }
+
+    async fn seed_chat(pool: &SqlitePool, id: IdModel, name: &str) {
+        sqlx::query("INSERT INTO chats (id, name) VALUES (?, ?)")
+            .bind(id)
+            .bind(name)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+
+    async fn seed_message(
+        pool: &SqlitePool,
+        id: IdModel,
+        chat_id: IdModel,
+        text: &str,
+        created_at: DateTimeModel,
+    ) {
+        sqlx::query(
+            "INSERT INTO messages (id, chat_id, created_at, updated_at, text) VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind(id)
+        .bind(chat_id)
+        .bind(&created_at)
+        .bind(&created_at)
+        .bind(text)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    async fn get_message(pool: &SqlitePool, msg_id: IdModel, chat_id: IdModel) -> MessageModel {
+        let store = ChatStore::new(pool.clone());
+        let msg = store
+            .find(chat_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .last_message
+            .unwrap();
+        assert_eq!(msg.id, msg_id);
+        msg
+    }
+
+    #[tokio::test]
+    async fn insert_without_message() {
+        let pool = setup().await;
+        let store = ChatStore::new(pool);
+        let chat = store
+            .insert(IdModel::from(1_u64), "test".into(), None)
+            .await
+            .unwrap();
+        assert_eq!(chat.name, "test");
+        assert!(chat.last_message.is_none());
+    }
+
+    #[tokio::test]
+    async fn insert_with_message() {
+        let pool = setup().await;
+        let chat_id = IdModel::from(1_u64);
+        let msg_id = IdModel::from(10_u64);
+        seed_chat(&pool, chat_id, "test").await;
+        seed_message(&pool, msg_id, chat_id, "hello", dt(2024, 1, 1)).await;
+        let msg = get_message(&pool, msg_id, chat_id).await;
+        let store = ChatStore::new(pool);
+        let chat = store
+            .insert(IdModel::from(2_u64), "other".into(), Some(msg))
+            .await
+            .unwrap();
+        assert_eq!(chat.last_message.unwrap().text, "hello");
+    }
+
+    #[tokio::test]
+    async fn find_existing() {
+        let pool = setup().await;
+        let chat_id = IdModel::from(1_u64);
+        let msg_id = IdModel::from(10_u64);
+        seed_chat(&pool, chat_id, "test").await;
+        seed_message(&pool, msg_id, chat_id, "hi", dt(2024, 1, 1)).await;
+        let store = ChatStore::new(pool);
+        let found = store.find(chat_id).await.unwrap().unwrap();
+        assert_eq!(found.name, "test");
+        assert_eq!(found.last_message.unwrap().text, "hi");
+    }
+
+    #[tokio::test]
+    async fn find_missing() {
+        let pool = setup().await;
+        let store = ChatStore::new(pool);
+        assert!(store.find(IdModel::from(999_u64)).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn select_asc() {
+        let pool: sqlx::Pool<sqlx::Sqlite> = setup().await;
+        seed_chat(&pool, IdModel::from(1_u64), "first").await;
+        seed_message(
+            &pool,
+            IdModel::from(10_u64),
+            IdModel::from(1_u64),
+            "a",
+            dt(2024, 1, 1),
+        )
+        .await;
+        seed_chat(&pool, IdModel::from(2_u64), "second").await;
+        seed_message(
+            &pool,
+            IdModel::from(20_u64),
+            IdModel::from(2_u64),
+            "b",
+            dt(2024, 1, 2),
+        )
+        .await;
+        seed_chat(&pool, IdModel::from(3_u64), "third").await;
+        seed_message(
+            &pool,
+            IdModel::from(30_u64),
+            IdModel::from(3_u64),
+            "c",
+            dt(2024, 1, 3),
+        )
+        .await;
+        let store = ChatStore::new(pool);
+        let chats = store.select(None, false, 10).await.unwrap();
+        assert_eq!(chats.len(), 3);
+        assert_eq!(chats[0].name, "first");
+        assert_eq!(chats[2].name, "third");
+    }
+
+    #[tokio::test]
+    async fn select_desc() {
+        let pool = setup().await;
+        seed_chat(&pool, IdModel::from(1_u64), "first").await;
+        seed_message(
+            &pool,
+            IdModel::from(10_u64),
+            IdModel::from(1_u64),
+            "a",
+            dt(2024, 1, 1),
+        )
+        .await;
+        seed_chat(&pool, IdModel::from(2_u64), "second").await;
+        seed_message(
+            &pool,
+            IdModel::from(20_u64),
+            IdModel::from(2_u64),
+            "b",
+            dt(2024, 1, 2),
+        )
+        .await;
+        seed_chat(&pool, IdModel::from(3_u64), "third").await;
+        seed_message(
+            &pool,
+            IdModel::from(30_u64),
+            IdModel::from(3_u64),
+            "c",
+            dt(2024, 1, 3),
+        )
+        .await;
+        let store = ChatStore::new(pool);
+        let chats = store.select(None, true, 10).await.unwrap();
+        assert_eq!(chats.len(), 3);
+        assert_eq!(chats[0].name, "third");
+        assert_eq!(chats[2].name, "first");
+    }
+
+    #[tokio::test]
+    async fn select_with_cursor() {
+        let pool = setup().await;
+        seed_chat(&pool, IdModel::from(1_u64), "first").await;
+        seed_message(
+            &pool,
+            IdModel::from(10_u64),
+            IdModel::from(1_u64),
+            "a",
+            dt(2024, 1, 1),
+        )
+        .await;
+        seed_chat(&pool, IdModel::from(2_u64), "second").await;
+        seed_message(
+            &pool,
+            IdModel::from(20_u64),
+            IdModel::from(2_u64),
+            "b",
+            dt(2024, 1, 2),
+        )
+        .await;
+        seed_chat(&pool, IdModel::from(3_u64), "third").await;
+        seed_message(
+            &pool,
+            IdModel::from(30_u64),
+            IdModel::from(3_u64),
+            "c",
+            dt(2024, 1, 3),
+        )
+        .await;
+        let store = ChatStore::new(pool);
+        let chats = store
+            .select(Some(IdModel::from(20_u64)), false, 10)
+            .await
+            .unwrap();
+        assert_eq!(chats.len(), 1);
+        assert_eq!(chats[0].name, "third");
+    }
+
+    #[tokio::test]
+    async fn select_with_limit() {
+        let pool = setup().await;
+        seed_chat(&pool, IdModel::from(1_u64), "first").await;
+        seed_message(
+            &pool,
+            IdModel::from(10_u64),
+            IdModel::from(1_u64),
+            "a",
+            dt(2024, 1, 1),
+        )
+        .await;
+        seed_chat(&pool, IdModel::from(2_u64), "second").await;
+        seed_message(
+            &pool,
+            IdModel::from(20_u64),
+            IdModel::from(2_u64),
+            "b",
+            dt(2024, 1, 2),
+        )
+        .await;
+        let store = ChatStore::new(pool);
+        let chats = store.select(None, false, 1).await.unwrap();
+        assert_eq!(chats.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn select_empty() {
+        let pool = setup().await;
+        let store = ChatStore::new(pool);
+        assert!(store.select(None, false, 10).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn update_name() {
+        let pool = setup().await;
+        let chat_id = IdModel::from(1_u64);
+        seed_chat(&pool, chat_id, "old").await;
+        seed_message(&pool, IdModel::from(10_u64), chat_id, "hi", dt(2024, 1, 1)).await;
+        let store = ChatStore::new(pool);
+        let updated = store
+            .update(chat_id, Some("new".into()), None)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(updated.name, "new");
+    }
+
+    #[tokio::test]
+    async fn update_last_message() {
+        let pool = setup().await;
+        let chat_id = IdModel::from(1_u64);
+        let first_msg_id = IdModel::from(10_u64);
+        let second_msg_id = IdModel::from(20_u64);
+        seed_chat(&pool, chat_id, "test").await;
+        seed_message(&pool, first_msg_id, chat_id, "hello", dt(2024, 1, 1)).await;
+        seed_message(&pool, second_msg_id, chat_id, "world", dt(2024, 1, 2)).await;
+        let msg = get_message(&pool, second_msg_id, chat_id).await;
+        let store = ChatStore::new(pool.clone());
+        sqlx::query("UPDATE chats SET last_message_id = ? WHERE id = ?")
+            .bind(first_msg_id)
+            .bind(chat_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let updated = store
+            .update(chat_id, None, Some(Some(msg)))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(updated.last_message.unwrap().text, "world");
+    }
+
+    #[tokio::test]
+    async fn update_clear_last_message() {
+        let pool = setup().await;
+        let chat_id = IdModel::from(1_u64);
+        seed_chat(&pool, chat_id, "test").await;
+        seed_message(
+            &pool,
+            IdModel::from(10_u64),
+            chat_id,
+            "hello",
+            dt(2024, 1, 1),
+        )
+        .await;
+        let store = ChatStore::new(pool);
+        let updated = store.update(chat_id, None, Some(None)).await.unwrap();
+        assert!(updated.is_some());
+    }
+
+    #[tokio::test]
+    async fn update_missing() {
+        let pool = setup().await;
+        let store = ChatStore::new(pool);
+        assert!(
+            store
+                .update(IdModel::from(999_u64), Some("x".into()), None)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn delete_existing() {
+        let pool = setup().await;
+        let chat_id = IdModel::from(1_u64);
+        seed_chat(&pool, chat_id, "test").await;
+        let store = ChatStore::new(pool);
+        assert!(store.delete(chat_id).await.unwrap());
+        assert!(!store.exists(chat_id).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn delete_missing() {
+        let pool = setup().await;
+        let store = ChatStore::new(pool);
+        assert!(!store.delete(IdModel::from(999_u64)).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn exists_true() {
+        let pool = setup().await;
+        let chat_id = IdModel::from(1_u64);
+        seed_chat(&pool, chat_id, "test").await;
+        let store = ChatStore::new(pool);
+        assert!(store.exists(chat_id).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn exists_false() {
+        let pool = setup().await;
+        let store = ChatStore::new(pool);
+        assert!(!store.exists(IdModel::from(999_u64)).await.unwrap());
+    }
+}
