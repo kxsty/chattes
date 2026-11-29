@@ -353,3 +353,194 @@ impl AttachmentRow {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn message_store_select() {
+        let empty_store = empty_store().await;
+        let chat_id = IdModel::from(0_u64);
+
+        for j in 0..10_u64 {
+            let id = IdModel::from(j);
+            let created_at = DateTimeModel(Utc::now());
+            let text = "Insert text".to_owned();
+            let attachments = Vec::default();
+
+            empty_store
+                .insert(
+                    id,
+                    chat_id,
+                    created_at.clone(),
+                    text.clone(),
+                    attachments.clone(),
+                )
+                .await
+                .unwrap();
+        }
+
+        let messages_asc = empty_store
+            .select(chat_id, None, i64::MAX as usize, false)
+            .await
+            .unwrap();
+
+        let messages_desc = empty_store
+            .select(chat_id, None, i64::MAX as usize, true)
+            .await
+            .unwrap();
+
+        assert_eq!(messages_asc.len(), messages_desc.len());
+
+        for (a, b) in messages_asc.iter().zip(messages_desc.iter().rev()) {
+            assert_eq!(a, b);
+        }
+    }
+
+    #[tokio::test]
+    async fn test_message_store_insert_message() {
+        let empty_store = empty_store().await;
+        let chat_id = IdModel::from(0_u64);
+        let id = IdModel::from(0_u64);
+        let created_at = DateTimeModel(Utc::now());
+        let text = "Insert text".to_owned();
+        let attachments = Vec::default();
+
+        let message = empty_store
+            .insert(
+                id,
+                chat_id,
+                created_at.clone(),
+                text.clone(),
+                attachments.clone(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(message.id, id);
+        assert_eq!(message.created_at, created_at);
+        assert_eq!(message.updated_at, created_at);
+        assert_eq!(message.text, text);
+        assert_eq!(message.attachments, attachments);
+    }
+
+    #[tokio::test]
+    async fn test_message_store_update_message() {
+        let empty_store = empty_store().await;
+        let chat_id = IdModel::from(0_u64);
+        let id = IdModel::from(0_u64);
+        let created_at = DateTimeModel(Utc::now());
+        let text = "Insert text".to_owned();
+        let attachments = Vec::default();
+
+        empty_store
+            .insert(
+                id,
+                chat_id,
+                created_at.clone(),
+                text.clone(),
+                attachments.clone(),
+            )
+            .await
+            .unwrap();
+
+        let updated_text = "Update text".to_owned();
+        let message = empty_store
+            .update(id, Some(updated_text.clone()))
+            .await
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(message.id, id);
+        assert_eq!(message.created_at, created_at);
+        assert_ne!(message.updated_at, created_at);
+        assert_eq!(message.text, updated_text);
+        assert_eq!(message.attachments, attachments);
+    }
+
+    #[tokio::test]
+    async fn test_message_store_find_message() {
+        let empty_store = empty_store().await;
+        let chat_id = IdModel::from(0_u64);
+        let id = IdModel::from(0_u64);
+        let created_at = DateTimeModel(Utc::now());
+        let text = "Insert text".to_owned();
+        let attachments = Vec::default();
+
+        empty_store
+            .insert(
+                id,
+                chat_id,
+                created_at.clone(),
+                text.clone(),
+                attachments.clone(),
+            )
+            .await
+            .unwrap();
+
+        let updated_text = "Update text".to_owned();
+        empty_store
+            .update(id, Some(updated_text.clone()))
+            .await
+            .unwrap();
+
+        let message = empty_store.find(id).await.unwrap().unwrap();
+
+        assert_eq!(message.id, id);
+        assert_eq!(message.created_at, created_at);
+        assert_ne!(message.updated_at, created_at);
+        assert_eq!(message.text, updated_text);
+        assert_eq!(message.attachments, attachments);
+    }
+
+    #[tokio::test]
+    async fn test_message_store_delete_messages() {
+        let empty_store = empty_store().await;
+        let chat_id = IdModel::from(0_u64);
+
+        for j in 0..10_u64 {
+            let id = IdModel::from(j);
+            let created_at = DateTimeModel(Utc::now());
+            let text = "Insert text".to_owned();
+            let attachments = Vec::default();
+
+            empty_store
+                .insert(
+                    id,
+                    chat_id,
+                    created_at.clone(),
+                    text.clone(),
+                    attachments.clone(),
+                )
+                .await
+                .unwrap();
+        }
+
+        let messages = empty_store
+            .select(chat_id, None, i64::MAX as usize, false)
+            .await
+            .unwrap();
+
+        for message in messages {
+            assert_eq!(
+                message,
+                empty_store.delete(message.id).await.unwrap().unwrap()
+            );
+        }
+
+        let messages = empty_store
+            .select(chat_id, None, i64::MAX as usize, false)
+            .await
+            .unwrap();
+
+        assert_eq!(messages.len(), 0);
+    }
+
+    async fn empty_store() -> MessageStore {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!().run(&db).await.unwrap();
+
+        MessageStore::new(db)
+    }
+}
