@@ -148,8 +148,8 @@ FROM
   LEFT JOIN files f ON f.id = a.file_id
 WHERE
   m.id = ?
-ORDER BY
-  m.id ASC
+GROUP BY
+  m.id
 LIMIT
   1"#,
             id
@@ -357,11 +357,17 @@ impl AttachmentRow {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::infra::chat_store::ChatStore;
 
     #[tokio::test]
     async fn message_store_select() {
-        let empty_store = empty_store().await;
+        let db = db().await;
+        let ms = ms(db.clone());
+        let cs = cs(db);
         let chat_id = IdModel::from(0_u64);
+        cs.insert(chat_id, "Chat name".to_owned(), None)
+            .await
+            .unwrap();
 
         for j in 0..10_u64 {
             let id = IdModel::from(j);
@@ -369,24 +375,23 @@ mod tests {
             let text = "Insert text".to_owned();
             let attachments = Vec::default();
 
-            empty_store
-                .insert(
-                    id,
-                    chat_id,
-                    created_at.clone(),
-                    text.clone(),
-                    attachments.clone(),
-                )
-                .await
-                .unwrap();
+            ms.insert(
+                id,
+                chat_id,
+                created_at.clone(),
+                text.clone(),
+                attachments.clone(),
+            )
+            .await
+            .unwrap();
         }
 
-        let messages_asc = empty_store
+        let messages_asc = ms
             .select(chat_id, None, i64::MAX as usize, false)
             .await
             .unwrap();
 
-        let messages_desc = empty_store
+        let messages_desc = ms
             .select(chat_id, None, i64::MAX as usize, true)
             .await
             .unwrap();
@@ -400,14 +405,20 @@ mod tests {
 
     #[tokio::test]
     async fn test_message_store_insert_message() {
-        let empty_store = empty_store().await;
+        let db = db().await;
+        let ms = ms(db.clone());
+        let cs = cs(db);
         let chat_id = IdModel::from(0_u64);
+        cs.insert(chat_id, "Chat name".to_owned(), None)
+            .await
+            .unwrap();
+
         let id = IdModel::from(0_u64);
         let created_at = DateTimeModel(Utc::now());
         let text = "Insert text".to_owned();
         let attachments = Vec::default();
 
-        let message = empty_store
+        let message = ms
             .insert(
                 id,
                 chat_id,
@@ -427,26 +438,31 @@ mod tests {
 
     #[tokio::test]
     async fn test_message_store_update_message() {
-        let empty_store = empty_store().await;
+        let db = db().await;
+        let ms = ms(db.clone());
+        let cs = cs(db);
         let chat_id = IdModel::from(0_u64);
+        cs.insert(chat_id, "Chat name".to_owned(), None)
+            .await
+            .unwrap();
+
         let id = IdModel::from(0_u64);
         let created_at = DateTimeModel(Utc::now());
         let text = "Insert text".to_owned();
         let attachments = Vec::default();
 
-        empty_store
-            .insert(
-                id,
-                chat_id,
-                created_at.clone(),
-                text.clone(),
-                attachments.clone(),
-            )
-            .await
-            .unwrap();
+        ms.insert(
+            id,
+            chat_id,
+            created_at.clone(),
+            text.clone(),
+            attachments.clone(),
+        )
+        .await
+        .unwrap();
 
         let updated_text = "Update text".to_owned();
-        let message = empty_store
+        let message = ms
             .update(id, Some(updated_text.clone()))
             .await
             .unwrap()
@@ -461,31 +477,33 @@ mod tests {
 
     #[tokio::test]
     async fn test_message_store_find_message() {
-        let empty_store = empty_store().await;
+        let db = db().await;
+        let ms = ms(db.clone());
+        let cs = cs(db);
         let chat_id = IdModel::from(0_u64);
+        cs.insert(chat_id, "Chat name".to_owned(), None)
+            .await
+            .unwrap();
+
         let id = IdModel::from(0_u64);
         let created_at = DateTimeModel(Utc::now());
         let text = "Insert text".to_owned();
         let attachments = Vec::default();
 
-        empty_store
-            .insert(
-                id,
-                chat_id,
-                created_at.clone(),
-                text.clone(),
-                attachments.clone(),
-            )
-            .await
-            .unwrap();
+        ms.insert(
+            id,
+            chat_id,
+            created_at.clone(),
+            text.clone(),
+            attachments.clone(),
+        )
+        .await
+        .unwrap();
 
         let updated_text = "Update text".to_owned();
-        empty_store
-            .update(id, Some(updated_text.clone()))
-            .await
-            .unwrap();
+        ms.update(id, Some(updated_text.clone())).await.unwrap();
 
-        let message = empty_store.find(id).await.unwrap().unwrap();
+        let message = ms.find(id).await.unwrap().unwrap();
 
         assert_eq!(message.id, id);
         assert_eq!(message.created_at, created_at);
@@ -496,8 +514,13 @@ mod tests {
 
     #[tokio::test]
     async fn test_message_store_delete_messages() {
-        let empty_store = empty_store().await;
+        let db = db().await;
+        let ms = ms(db.clone());
+        let cs = cs(db);
         let chat_id = IdModel::from(0_u64);
+        cs.insert(chat_id, "Chat name".to_owned(), None)
+            .await
+            .unwrap();
 
         for j in 0..10_u64 {
             let id = IdModel::from(j);
@@ -505,31 +528,27 @@ mod tests {
             let text = "Insert text".to_owned();
             let attachments = Vec::default();
 
-            empty_store
-                .insert(
-                    id,
-                    chat_id,
-                    created_at.clone(),
-                    text.clone(),
-                    attachments.clone(),
-                )
-                .await
-                .unwrap();
+            ms.insert(
+                id,
+                chat_id,
+                created_at.clone(),
+                text.clone(),
+                attachments.clone(),
+            )
+            .await
+            .unwrap();
         }
 
-        let messages = empty_store
+        let messages = ms
             .select(chat_id, None, i64::MAX as usize, false)
             .await
             .unwrap();
 
         for message in messages {
-            assert_eq!(
-                message,
-                empty_store.delete(message.id).await.unwrap().unwrap()
-            );
+            assert_eq!(message, ms.delete(message.id).await.unwrap().unwrap());
         }
 
-        let messages = empty_store
+        let messages = ms
             .select(chat_id, None, i64::MAX as usize, false)
             .await
             .unwrap();
@@ -537,10 +556,18 @@ mod tests {
         assert_eq!(messages.len(), 0);
     }
 
-    async fn empty_store() -> MessageStore {
+    fn ms(db: SqlitePool) -> MessageStore {
+        MessageStore::new(db)
+    }
+
+    fn cs(db: SqlitePool) -> ChatStore {
+        ChatStore::new(db)
+    }
+
+    async fn db() -> SqlitePool {
         let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
         sqlx::migrate!().run(&db).await.unwrap();
 
-        MessageStore::new(db)
+        db
     }
 }
