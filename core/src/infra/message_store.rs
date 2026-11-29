@@ -1,372 +1,355 @@
-use std::cmp::Reverse;
-use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::path::PathBuf;
 
 use chrono::Utc;
+use serde::Deserialize;
+use sqlx::{QueryBuilder, SqlitePool};
 
 use crate::domain::attachment::AttachmentModel;
-use crate::domain::datetime::{DateTimeModel, Day, Month, Year};
+use crate::domain::datetime::DateTimeModel;
+use crate::domain::file::FileModel;
 use crate::domain::id::IdModel;
 use crate::domain::message::MessageModel;
-use crate::infra::error::Error::NotFound;
 use crate::infra::error::Result;
-use crate::infra::fs_utils::{
-    DirEntryNames, deserialize_from_file, ensure_parents_exist, remove_parents_while,
-    serialize_to_file,
-};
 
 pub struct MessageStore {
-    chats_path: Arc<Path>,
-    mutex: Mutex<()>,
+    db: SqlitePool,
 }
 
 impl MessageStore {
-    pub fn new(chats_path: Arc<Path>) -> Self {
-        Self {
-            chats_path,
-            mutex: Mutex::new(()),
-        }
+    pub const fn new(db: SqlitePool) -> Self {
+        Self { db }
     }
 
-    pub fn select(
+    pub async fn select(
         &self,
         chat_id: IdModel,
         id_cursor: Option<IdModel>,
         limit: usize,
         desc: bool,
     ) -> Result<Vec<MessageModel>> {
-        if desc {
-            self.select_desc(chat_id, id_cursor, limit)
+        let limit = i64::try_from(limit).expect("Limit should be less than i64::MAX");
+
+        let messages = if desc {
+            let id_cursor = id_cursor.unwrap_or(IdModel::from(i64::MAX));
+            sqlx::query_as!(
+                MessageRow,
+                r#"
+SELECT
+  m.id AS "id!",
+  m.created_at,
+  m.updated_at,
+  m.text,
+  json_group_array (
+    json_object (
+      'id',
+      a.id,
+      'name',
+      a.name,
+      'file',
+      json_object ('id', f.id, 'path', f.path, 'size', f.size)
+    )
+  ) FILTER (
+    WHERE
+      a.id IS NOT NULL
+  ) AS "attachments!: _"
+FROM
+  messages m
+  LEFT JOIN attachments a ON a.message_id = m.id
+  LEFT JOIN files f ON f.id = a.file_id
+WHERE
+  m.chat_id = ?
+  AND m.id < ?
+GROUP BY
+  m.id
+ORDER BY
+  m.id DESC
+LIMIT
+  ?"#,
+                chat_id,
+                id_cursor,
+                limit
+            )
+            .fetch_all(&self.db)
+            .await?
         } else {
-            self.select_asc(chat_id, id_cursor, limit)
-        }
+            let id_cursor = id_cursor.unwrap_or(IdModel::from(-1_i64));
+            sqlx::query_as!(
+                MessageRow,
+                r#"
+SELECT
+  m.id AS "id!",
+  m.created_at,
+  m.updated_at,
+  m.text,
+  json_group_array (
+    json_object (
+      'id',
+      a.id,
+      'name',
+      a.name,
+      'file',
+      json_object ('id', f.id, 'path', f.path, 'size', f.size)
+    )
+  ) FILTER (
+    WHERE
+      a.id IS NOT NULL
+  ) AS "attachments!: _"
+FROM
+  messages m
+  LEFT JOIN attachments a ON a.message_id = m.id
+  LEFT JOIN files f ON f.id = a.file_id
+WHERE
+  m.chat_id = ?
+  AND m.id > ?
+GROUP BY
+  m.id
+ORDER BY
+  m.id ASC
+LIMIT
+  ?"#,
+                chat_id,
+                id_cursor,
+                limit
+            )
+            .fetch_all(&self.db)
+            .await?
+        };
+
+        let messages = messages.into_iter().map(MessageRow::into_model).collect();
+
+        Ok(messages)
     }
 
-    pub fn find(&self, chat_id: IdModel, id: IdModel) -> Result<Option<MessageModel>> {
-        let path = self.messages_fpath(chat_id, id);
+    pub async fn find(&self, id: IdModel) -> Result<Option<MessageModel>> {
+        let message = sqlx::query_as!(
+            MessageRow,
+            r#"
+SELECT
+  m.id AS "id!",
+  m.created_at AS "created_at!",
+  m.updated_at AS "updated_at!",
+  m.text AS "text!",
+  json_group_array (
+    json_object (
+      'id',
+      a.id,
+      'name',
+      a.name,
+      'file',
+      json_object ('id', f.id, 'path', f.path, 'size', f.size)
+    )
+  ) FILTER (
+    WHERE
+      a.id IS NOT NULL
+  ) AS "attachments!: _"
+FROM
+  messages m
+  LEFT JOIN attachments a ON a.message_id = m.id
+  LEFT JOIN files f ON f.id = a.file_id
+WHERE
+  m.id = ?
+ORDER BY
+  m.id ASC
+LIMIT
+  1"#,
+            id
+        )
+        .fetch_optional(&self.db)
+        .await?;
 
-        let Some(mut messages): Option<Vec<MessageModel>> = deserialize_from_file(&path)? else {
-            return Ok(None);
-        };
-        let Ok(index) = messages.binary_search_by(|m| m.id.cmp(&id)) else {
-            return Ok(None);
-        };
-
-        Ok(Some(messages.swap_remove(index)))
-    }
-
-    pub fn insert(
-        &self,
-        chat_id: IdModel,
-        id: IdModel,
-        created_at: DateTimeModel,
-        text: String,
-        attachments: Vec<AttachmentModel>,
-    ) -> Result<MessageModel> {
-        let path = ensure_parents_exist(self.messages_fpath(chat_id, id))?;
-
-        let message = MessageModel {
-            id,
-            text,
-            attachments,
-            created_at: created_at.clone(),
-            updated_at: created_at,
-        };
-
-        let _guard = self.mutex.lock();
-
-        let mut messages: BTreeSet<MessageModel> =
-            deserialize_from_file(&path)?.unwrap_or_default();
-
-        let existed = !messages.insert(message);
-        debug_assert!(!existed);
-
-        serialize_to_file(&path, &messages)?;
-
-        let message = messages.take(&id).expect("Message should exist in the set");
+        let message = message.map(MessageRow::into_model);
 
         Ok(message)
     }
 
-    pub fn update(
+    pub async fn insert(
         &self,
-        chat_id: IdModel,
         id: IdModel,
-        text: Option<String>,
+        chat_id: IdModel,
+        created_at: DateTimeModel,
+        text: String,
+        attachments: Vec<AttachmentModel>,
     ) -> Result<MessageModel> {
-        let path = ensure_parents_exist(self.messages_fpath(chat_id, id))?;
+        let mut tx = self.db.begin().await?;
 
-        let _guard = self.mutex.lock();
+        sqlx::query!(
+            "INSERT INTO messages (id, chat_id, created_at, updated_at, text) VALUES (?, ?, ?, ?, ?)",
+            id,
+            chat_id,
+            &created_at,
+            &created_at,
+            &text
+        ).execute(&mut *tx).await?;
 
-        let mut messages: Vec<MessageModel> = deserialize_from_file(&path)?.unwrap_or_default();
-        let index = messages
-            .binary_search_by(|m| m.id.cmp(&id))
-            .map_err(|_| NotFound("Message not found".into()))?;
-
-        let message = &mut messages[index];
-
-        let mut updated = false;
-        if let Some(new_text) = text
-            && message.text != new_text
-        {
-            message.text = new_text;
-            updated = true;
-        }
-
-        message.updated_at = DateTimeModel(Utc::now());
-
-        if updated {
-            serialize_to_file(&path, &messages)?;
-        }
-
-        Ok(messages.swap_remove(index))
-    }
-
-    pub fn delete(&self, chat_id: IdModel, id: IdModel) -> Result<Option<MessageModel>> {
-        let path = self.messages_fpath(chat_id, id);
-        if !path.try_exists()? {
-            return Ok(None);
-        }
-
-        let _guard = self.mutex.lock();
-
-        let mut messages: BTreeSet<MessageModel> =
-            deserialize_from_file(&path)?.unwrap_or_default();
-        let Some(message) = messages.take(&id) else {
-            return Ok(None);
+        let message = MessageModel {
+            id,
+            text,
+            created_at: created_at.clone(),
+            updated_at: created_at,
+            attachments,
         };
 
-        if messages.is_empty() {
-            remove_parents_while(path, |p| p != self.chats_path.as_ref())?;
-        } else {
-            serialize_to_file(&path, &messages)?;
+        if message.attachments.is_empty() {
+            tx.commit().await?;
+            return Ok(message);
         }
 
-        Ok(Some(message))
+        let mut query_builder =
+            QueryBuilder::new("INSERT INTO attachments (id, message_id, file_id, name)");
+
+        query_builder.push_values(&message.attachments, |mut b, att| {
+            b.push_bind(att.id)
+                .push_bind(id)
+                .push_bind(att.file.id)
+                .push_bind(&att.name);
+        });
+
+        let query = query_builder.build();
+        query.execute(&mut *tx).await?;
+
+        tx.commit().await?;
+        Ok(message)
     }
 
-    fn select_asc(
-        &self,
-        chat_id: IdModel,
-        id_cursor: Option<IdModel>,
-        take: usize,
-    ) -> Result<Vec<MessageModel>> {
-        let mut result = Vec::with_capacity(take);
-        if take == 0 {
-            return Ok(result);
+    pub async fn update(&self, id: IdModel, text: Option<String>) -> Result<Option<MessageModel>> {
+        if text.is_none() {
+            return self.find(id).await;
         }
 
-        let id_cursor = id_cursor.unwrap_or_else(|| IdModel::from(u64::MIN));
-        let date_cursor = DateTimeModel::from(id_cursor);
+        let updated_at = Utc::now();
 
-        let mut path = self.chats_path.join(chat_id.to_string());
+        let message = sqlx::query_as!(
+            MessageRow,
+            r#"
+UPDATE messages
+SET
+  text = COALESCE(?, text),
+  updated_at = ?
+WHERE
+  id = ?
+RETURNING
+  id,
+  created_at,
+  updated_at,
+  text,
+  COALESCE(
+    (
+      SELECT
+        json_group_array (
+          json_object(
+            'id',
+            a.id,
+            'name',
+            a.name,
+            'file',
+            json_object('id', f.id, 'path', f.path, 'size', f.size)
+          )
+        )
+      FROM
+        attachments a
+        JOIN files f ON f.id = a.file_id
+      WHERE
+        a.message_id = messages.id
+    ),
+    json_array ()
+  ) AS "attachments!: _""#,
+            text,
+            updated_at,
+            id
+        )
+        .fetch_optional(&self.db)
+        .await?;
 
-        let mut years = Vec::new();
-        let mut months = Vec::new();
-        let mut days = Vec::new();
-
-        let _guard = self.mutex.lock();
-
-        for year in DirEntryNames::<Year>::new(&path)? {
-            let year = year?;
-            years.push(year);
-        }
-        years.sort_unstable();
-
-        for year in years {
-            if year < date_cursor.year() {
-                continue;
-            }
-            path.push(year.to_string());
-
-            months.clear();
-            for month in DirEntryNames::<Month>::new(&path)? {
-                let month = month?;
-                months.push(month);
-            }
-            months.sort_unstable();
-
-            for month in &months {
-                if year == date_cursor.year() && *month < date_cursor.month() {
-                    continue;
-                }
-                path.push(month.to_string());
-
-                days.clear();
-                for day in DirEntryNames::<Day>::new(&path)? {
-                    let day = day?;
-                    days.push(day);
-                }
-                days.sort_unstable();
-
-                for day in &days {
-                    if year == date_cursor.year()
-                        && *month == date_cursor.month()
-                        && *day < date_cursor.day()
-                    {
-                        continue;
-                    }
-                    path.push(day.to_string());
-                    path.push(Self::messages_fname(year, *month, *day));
-
-                    let messages: Vec<MessageModel> =
-                        deserialize_from_file(&path)?.unwrap_or_default();
-                    debug_assert!(messages.is_sorted());
-
-                    for message in messages {
-                        if message.id <= id_cursor {
-                            continue;
-                        }
-
-                        result.push(message);
-                        if result.len() >= take {
-                            return Ok(result);
-                        }
-                    }
-
-                    path.pop(); // Pop file
-                    path.pop(); // Pop day
-                }
-
-                path.pop(); // Pop month
-            }
-
-            path.pop(); // Pop year
-        }
-
-        Ok(result)
+        Ok(message.map(MessageRow::into_model))
     }
 
-    fn select_desc(
-        &self,
-        chat_id: IdModel,
-        id_cursor: Option<IdModel>,
-        take: usize,
-    ) -> Result<Vec<MessageModel>> {
-        let mut result = Vec::with_capacity(take);
-        if take == 0 {
-            return Ok(result);
-        }
+    pub async fn delete(&self, id: IdModel) -> Result<Option<MessageModel>> {
+        let message = sqlx::query_as!(
+            MessageRow,
+            r#"
+DELETE FROM messages
+WHERE
+  id = ?
+RETURNING
+  id AS "id!",
+  created_at,
+  updated_at,
+  text,
+  COALESCE(
+    (
+      SELECT
+        json_group_array (
+          json_object(
+            'id',
+            a.id,
+            'name',
+            a.name,
+            'file',
+            json_object('id', f.id, 'path', f.path, 'size', f.size)
+          )
+        )
+      FROM
+        attachments a
+        JOIN files f ON f.id = a.file_id
+      WHERE
+        a.message_id = messages.id
+    ),
+    json_array ()
+  ) AS "attachments!: _""#,
+            id
+        )
+        .fetch_optional(&self.db)
+        .await?;
 
-        let id_cursor = id_cursor.unwrap_or_else(|| IdModel::from(u64::MAX));
-        let date_cursor = DateTimeModel::from(id_cursor);
-
-        let mut path = self.chats_path.join(chat_id.to_string());
-
-        let mut years = Vec::new();
-        let mut months = Vec::new();
-        let mut days = Vec::new();
-
-        let _guard = self.mutex.lock();
-
-        for year in DirEntryNames::<Year>::new(&path)? {
-            let year = year?;
-            years.push(year);
-        }
-        years.sort_unstable_by_key(|&y| Reverse(y));
-
-        for year in years {
-            if year > date_cursor.year() {
-                continue;
-            }
-            path.push(year.to_string());
-
-            months.clear();
-            for month in DirEntryNames::<Month>::new(&path)? {
-                let month = month?;
-                months.push(month);
-            }
-            months.sort_unstable_by_key(|&m| Reverse(m));
-
-            for month in &months {
-                if year == date_cursor.year() && *month > date_cursor.month() {
-                    continue;
-                }
-                path.push(month.to_string());
-
-                days.clear();
-                for day in DirEntryNames::<Day>::new(&path)? {
-                    let day = day?;
-                    days.push(day);
-                }
-                days.sort_unstable_by_key(|&d| Reverse(d));
-
-                for day in &days {
-                    if year == date_cursor.year()
-                        && *month == date_cursor.month()
-                        && *day > date_cursor.day()
-                    {
-                        continue;
-                    }
-                    path.push(day.to_string());
-                    path.push(Self::messages_fname(year, *month, *day));
-
-                    let messages: Vec<MessageModel> =
-                        deserialize_from_file(&path)?.unwrap_or_default();
-                    debug_assert!(messages.is_sorted());
-
-                    for message in messages.into_iter().rev() {
-                        if message.id >= id_cursor {
-                            continue;
-                        }
-
-                        result.push(message);
-                        if result.len() >= take {
-                            return Ok(result);
-                        }
-                    }
-
-                    path.pop(); // Pop file
-                    path.pop(); // Pop day
-                }
-
-                path.pop(); // Pop month
-            }
-
-            path.pop(); // Pop year
-        }
-
-        Ok(result)
+        Ok(message.map(MessageRow::into_model))
     }
+}
 
-    fn messages_fpath(&self, chat_id: IdModel, id: IdModel) -> PathBuf {
-        let chat_id = chat_id.to_string();
-        let created_at = DateTimeModel::from(id);
+struct MessageRow {
+    id: IdModel,
+    created_at: DateTimeModel,
+    updated_at: DateTimeModel,
+    text: String,
+    attachments: String,
+}
 
-        let year = created_at.year();
-        let month = created_at.month();
-        let day = created_at.day();
+impl MessageRow {
+    fn into_model(self) -> MessageModel {
+        let attachments = serde_json::from_str::<Vec<AttachmentRow>>(&self.attachments)
+            .expect("Database should contain valid JSON");
 
-        let file_name = Self::messages_fname(year, month, day);
-
-        let year_s = year.to_string();
-        let month_s = month.to_string();
-        let day_s = day.to_string();
-
-        let mut path = PathBuf::with_capacity(
-            self.chats_path.to_string_lossy().len()
-                + 1
-                + year_s.len()
-                + 1
-                + month_s.len()
-                + 1
-                + day_s.len()
-                + 1
-                + file_name.len(),
-        );
-
-        path.push(&self.chats_path);
-        path.push(chat_id);
-        path.push(year_s);
-        path.push(month_s);
-        path.push(day_s);
-        path.push(file_name);
-
-        path
+        MessageModel {
+            id: self.id,
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+            text: self.text,
+            attachments: attachments
+                .into_iter()
+                .map(AttachmentRow::into_model)
+                .collect(),
+        }
     }
+}
 
-    fn messages_fname(year: Year, month: Month, day: Day) -> String {
-        format!("{year}-{month}-{day}.yaml")
+#[derive(Deserialize)]
+struct AttachmentRow {
+    id: IdModel,
+    file_id: IdModel,
+    file_path: String,
+    file_size: i64,
+    name: String,
+}
+
+impl AttachmentRow {
+    fn into_model(self) -> AttachmentModel {
+        AttachmentModel {
+            id: self.id,
+            file: FileModel {
+                id: self.file_id,
+                path: PathBuf::from(self.file_path),
+                size: self.file_size.cast_unsigned(),
+            },
+            name: self.name,
+        }
     }
 }

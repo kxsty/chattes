@@ -37,7 +37,7 @@ impl Messages {
         }
     }
 
-    pub fn list(&self, request: ListMessages) -> Result<Vec<Message>> {
+    pub async fn list(&self, request: ListMessages) -> Result<Vec<Message>> {
         let chat_id = IdModel::from(request.chat_id);
         let chat_exists = self.chat_store.exists(chat_id)?;
         if !chat_exists {
@@ -48,13 +48,14 @@ impl Messages {
 
         let messages = self
             .msg_store
-            .select(chat_id, id, request.limit as usize, request.desc)?;
+            .select(chat_id, id, request.limit as usize, request.desc)
+            .await?;
         let response = messages.into_iter().map(Message::from).collect();
 
         Ok(response)
     }
 
-    pub fn read(&self, request: ReadMessage) -> Result<Option<Message>> {
+    pub async fn read(&self, request: ReadMessage) -> Result<Option<Message>> {
         let chat_id = IdModel::from(request.chat_id);
         let chat_exists = self.chat_store.exists(chat_id)?;
         if !chat_exists {
@@ -63,7 +64,7 @@ impl Messages {
 
         let id = IdModel::from(request.id);
 
-        let message = self.msg_store.find(chat_id, id)?;
+        let message = self.msg_store.find(id).await?;
         let response = message.map(Message::from);
 
         Ok(response)
@@ -101,9 +102,10 @@ impl Messages {
 
         let id = IdModel(ID_GENERATOR.next_id(|_| thread::yield_now()));
 
-        let mut message =
-            self.msg_store
-                .insert(chat_id, id, created_at, request.text, attachments)?;
+        let mut message = self
+            .msg_store
+            .insert(id, chat_id, created_at, request.text, attachments)
+            .await?;
 
         let chat = self
             .chat_store
@@ -117,7 +119,7 @@ impl Messages {
         Ok(response)
     }
 
-    pub fn update(&self, request: UpdateMessage) -> Result<Message> {
+    pub async fn update(&self, request: UpdateMessage) -> Result<Message> {
         let chat_id = IdModel::from(request.chat_id);
         let chat_exists = self.chat_store.exists(chat_id)?;
         if !chat_exists {
@@ -126,13 +128,15 @@ impl Messages {
 
         let id = IdModel::from(request.id);
 
-        let message = self.msg_store.update(chat_id, id, request.text)?;
+        let Some(message) = self.msg_store.update(id, request.text).await? else {
+            return Err(Validation("Message not found".into()));
+        };
         let response = Message::from(message);
 
         Ok(response)
     }
 
-    pub fn delete(&self, request: DeleteMessage) -> Result<bool> {
+    pub async fn delete(&self, request: DeleteMessage) -> Result<bool> {
         let chat_id = IdModel::from(request.chat_id);
         let chat_exists = self.chat_store.exists(chat_id)?;
         if !chat_exists {
@@ -141,9 +145,9 @@ impl Messages {
 
         let id = IdModel::from(request.id);
 
-        let Some(_message) = self.msg_store.delete(chat_id, id)? else {
+        if self.msg_store.delete(id).await?.is_none() {
             return Ok(false);
-        };
+        }
 
         // Temporarily disabled attachment clean up
         /*for attachment in message.attachments {

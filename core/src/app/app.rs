@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Arc;
 
@@ -21,24 +21,21 @@ pub struct App {
 
 impl App {
     pub async fn new(dir: &str) -> Result<Self> {
-        let dir = Path::new(dir);
+        let mut dir = PathBuf::from(dir);
 
-        let mut app_dir = dir.join("chattes");
-        fs::create_dir_all(&app_dir)?;
+        dir.push("chattes");
+        fs::create_dir_all(&dir)?;
 
-        let db = init_database(&app_dir).await?;
+        let db = init_database(&dir).await?;
 
-        let chat_store = Arc::new(ChatStore::new(&app_dir)?);
+        let chat_store = Arc::new(ChatStore::new(&dir)?);
+        let msg_store = Arc::new(MessageStore::new(db.clone()));
 
-        let attachments_path = Arc::<Path>::from(app_dir.join("attachments"));
-        fs::create_dir_all(&attachments_path)?;
+        dir.push("attachments");
+        let attachments_dir = Arc::<Path>::from(dir);
+        fs::create_dir_all(&attachments_dir)?;
 
-        let file_store = Arc::new(FileStore::new(db, attachments_path));
-
-        app_dir.push("chats");
-        let chats_path = Arc::<Path>::from(app_dir);
-
-        let msg_store = Arc::new(MessageStore::new(chats_path.clone()));
+        let file_store = Arc::new(FileStore::new(db, attachments_dir));
 
         let chats = RustAutoOpaque::new(Chats::new(chat_store.clone()));
         let messages = RustAutoOpaque::new(Messages::new(chat_store, msg_store, file_store));
@@ -165,6 +162,7 @@ mod test {
                 limit: COUNT,
                 desc: false,
             })
+            .await
             .unwrap();
 
         assert_eq!(msg_list.len(), msg_list_asc.len());
@@ -179,6 +177,7 @@ mod test {
                 limit: COUNT,
                 desc: true,
             })
+            .await
             .unwrap();
 
         assert_eq!(msg_list.len(), msg_list_desc.len());

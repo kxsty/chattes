@@ -1,0 +1,69 @@
+{
+  "db_name": "SQLite",
+  "query": "\nSELECT\n  m.id AS \"id!\",\n  m.created_at AS \"created_at!\",\n  m.updated_at AS \"updated_at!\",\n  m.text AS \"text!\",\n  json_group_array (\n    json_object (\n      'id',\n      a.id,\n      'name',\n      a.name,\n      'file',\n      json_object ('id', f.id, 'path', f.path, 'size', f.size)\n    )\n  ) FILTER (\n    WHERE\n      a.id IS NOT NULL\n  ) AS \"attachments!: _\"\nFROM\n  messages m\n  LEFT JOIN attachments a ON a.message_id = m.id\n  LEFT JOIN files f ON f.id = a.file_id\nWHERE\n  m.id = ?\nORDER BY\n  m.id ASC\nLIMIT\n  1",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "created_at!",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "updated_at!",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "updated_at"
+          }
+        }
+      },
+      {
+        "name": "text!",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "text"
+          }
+        }
+      },
+      {
+        "name": "attachments!: _",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "53302027081574a4d500f5d2dfd704598a202edc451eeb680ffd064deecc86d6"
+}
