@@ -18,27 +18,27 @@ impl Chats {
         Self { chat_store }
     }
 
-    pub fn list(&self, request: ListChats) -> Result<Vec<Chat>> {
+    pub async fn list(&self, request: ListChats) -> Result<Vec<Chat>> {
         let last_message_id_cursor = request.last_message_id_cursor.map(IdModel::from);
 
         let chats =
             self.chat_store
-                .select(last_message_id_cursor, request.desc, request.limit as usize)?;
+                .select(last_message_id_cursor, request.desc, request.limit as usize).await?;
         let response = chats.into_iter().map(Chat::from).collect();
 
         Ok(response)
     }
 
-    pub fn read(&self, request: ReadChat) -> Result<Option<Chat>> {
+    pub async fn read(&self, request: ReadChat) -> Result<Option<Chat>> {
         let id = IdModel::from(request.id);
 
-        let chat = self.chat_store.find(id)?;
+        let chat = self.chat_store.find(id).await?;
         let response = chat.map(Chat::from);
 
         Ok(response)
     }
 
-    pub fn create(&self, request: CreateChat) -> Result<Chat> {
+    pub async fn create(&self, request: CreateChat) -> Result<Chat> {
         let id = IdModel(ID_GENERATOR.next_id(|_| {
             thread::yield_now();
         }));
@@ -47,25 +47,25 @@ impl Chats {
             return Err(Validation("Chat name too long".into()));
         }
 
-        let chat = self.chat_store.insert(id, request.name, None)?;
+        let chat = self.chat_store.insert(id, request.name, None).await?;
         let response = Chat::from(chat);
 
         Ok(response)
     }
 
-    pub fn update(&self, request: UpdateChat) -> Result<Option<Chat>> {
+    pub async fn update(&self, request: UpdateChat) -> Result<Option<Chat>> {
         let id = IdModel::from(request.id);
 
-        let chat = self.chat_store.update(id, request.name, None)?;
+        let chat = self.chat_store.update(id, request.name, None).await?;
         let response = chat.map(Chat::from);
 
         Ok(response)
     }
 
-    pub fn delete(&self, request: DeleteChat) -> Result<bool> {
+    pub async fn delete(&self, request: DeleteChat) -> Result<bool> {
         let id = IdModel::from(request.id);
 
-        let response = self.chat_store.delete(id)?;
+        let response = self.chat_store.delete(id).await?;
 
         Ok(response)
     }

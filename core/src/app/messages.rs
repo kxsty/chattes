@@ -39,7 +39,7 @@ impl Messages {
 
     pub async fn list(&self, request: ListMessages) -> Result<Vec<Message>> {
         let chat_id = IdModel::from(request.chat_id);
-        let chat_exists = self.chat_store.exists(chat_id)?;
+        let chat_exists = self.chat_store.exists(chat_id).await?;
         if !chat_exists {
             return Err(Validation("Chat not found".into()));
         }
@@ -57,7 +57,7 @@ impl Messages {
 
     pub async fn read(&self, request: ReadMessage) -> Result<Option<Message>> {
         let chat_id = IdModel::from(request.chat_id);
-        let chat_exists = self.chat_store.exists(chat_id)?;
+        let chat_exists = self.chat_store.exists(chat_id).await?;
         if !chat_exists {
             return Err(Validation("Chat not found".into()));
         }
@@ -72,7 +72,7 @@ impl Messages {
 
     pub async fn create(&self, request: CreateMessage) -> Result<Message> {
         let chat_id = IdModel::from(request.chat_id);
-        let chat_exists = self.chat_store.exists(chat_id)?;
+        let chat_exists = self.chat_store.exists(chat_id).await?;
         if !chat_exists {
             return Err(Validation("Chat not found".into()));
         }
@@ -109,7 +109,7 @@ impl Messages {
 
         let chat = self
             .chat_store
-            .update(chat_id, None, Some(Some(message)))?
+            .update(chat_id, None, Some(Some(message))).await?
             .expect("Chat should exist");
 
         message = chat.last_message.expect("Last message should exist");
@@ -121,7 +121,7 @@ impl Messages {
 
     pub async fn update(&self, request: UpdateMessage) -> Result<Message> {
         let chat_id = IdModel::from(request.chat_id);
-        let chat_exists = self.chat_store.exists(chat_id)?;
+        let chat_exists = self.chat_store.exists(chat_id).await?;
         if !chat_exists {
             return Err(Validation("Chat not found".into()));
         }
@@ -138,7 +138,7 @@ impl Messages {
 
     pub async fn delete(&self, request: DeleteMessage) -> Result<bool> {
         let chat_id = IdModel::from(request.chat_id);
-        let chat_exists = self.chat_store.exists(chat_id)?;
+        let chat_exists = self.chat_store.exists(chat_id).await?;
         if !chat_exists {
             return Err(Validation("Chat not found".into()));
         }

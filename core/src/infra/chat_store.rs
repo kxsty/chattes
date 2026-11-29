@@ -22,7 +22,7 @@ impl ChatStore {
         Ok(Self { path })
     }
 
-    pub fn select(
+    pub async fn select(
         &self,
         last_message_id_cursor: Option<IdModel>,
         desc: bool,
@@ -42,7 +42,7 @@ impl ChatStore {
         for id in DirEntryNames::<IdModel>::new(&self.path)? {
             let id = id?;
 
-            let Some(chat) = self.find(id)? else {
+            let Some(chat) = self.find(id).await? else {
                 continue;
             };
 
@@ -67,13 +67,13 @@ impl ChatStore {
         Ok(chats)
     }
 
-    pub fn find(&self, id: IdModel) -> Result<Option<ChatModel>> {
+    pub async fn find(&self, id: IdModel) -> Result<Option<ChatModel>> {
         let path = self.chat_fpath(id);
 
         deserialize_from_file(path)
     }
 
-    pub fn insert(
+    pub async fn insert(
         &self,
         id: IdModel,
         name: String,
@@ -93,7 +93,7 @@ impl ChatStore {
     }
 
     #[allow(clippy::option_option)]
-    pub fn update(
+    pub async fn update(
         &self,
         id: IdModel,
         name: Option<String>,
@@ -127,7 +127,7 @@ impl ChatStore {
         Ok(Some(chat))
     }
 
-    pub fn delete(&self, id: IdModel) -> Result<bool> {
+    pub async fn delete(&self, id: IdModel) -> Result<bool> {
         let path = self.chat_fpath(id);
         if !path.try_exists()? {
             return Ok(false);
@@ -140,7 +140,7 @@ impl ChatStore {
         Ok(true)
     }
 
-    pub fn exists(&self, id: IdModel) -> Result<bool> {
+    pub async fn exists(&self, id: IdModel) -> Result<bool> {
         Ok(self.chat_fpath(id).try_exists()?)
     }
 
