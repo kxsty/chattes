@@ -23,11 +23,15 @@ class ChatMessageList extends StatelessWidget {
             reverse: true,
             padding: .only(top: kToolbarHeight, bottom: bottomPadding),
             itemCount: messages.length,
-            itemBuilder: (context, index) => MessageWidget(
-              message: messages.elementAt(messages.length - 1 - index),
-              onDelete: () =>
-                  ref.read(messagesProvider(chatId).notifier).removeAt(index),
-            ),
+            itemBuilder: (context, index) {
+              final mirroredIndex = messages.length - 1 - index;
+              return MessageWidget(
+                message: messages.elementAt(mirroredIndex),
+                onDelete: () => ref
+                    .read(messagesProvider(chatId).notifier)
+                    .removeAt(mirroredIndex),
+              );
+            },
           );
         },
       ),
