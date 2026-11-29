@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "\nSELECT\n  m.id AS \"id!\",\n  m.created_at,\n  m.updated_at,\n  m.text,\n  json_group_array (\n    json_object (\n      'id',\n      a.id,\n      'name',\n      a.name,\n      'file',\n      json_object ('id', f.id, 'path', f.path, 'size', f.size)\n    )\n  ) FILTER (\n    WHERE\n      a.id IS NOT NULL\n  ) AS \"attachments!: _\"\nFROM\n  messages m\n  LEFT JOIN attachments a ON a.message_id = m.id\n  LEFT JOIN files f ON f.id = a.file_id\nWHERE\n  m.chat_id = ?\n  AND m.id > ?\nGROUP BY\n  m.id\nORDER BY\n  m.id ASC\nLIMIT\n  ?",
+  "query": "SELECT\n  m.id AS \"id!\",\n  m.created_at AS \"created_at!\",\n  m.updated_at AS \"updated_at!\",\n  m.text AS \"text!\",\n  json_group_array(\n    json_object(\n      'id',\n      a.id,\n      'name',\n      a.name,\n      'file',\n      json_object('id', f.id, 'path', f.path, 'size', f.size)\n    )\n  ) FILTER (\n    WHERE\n      a.id IS NOT NULL\n  ) AS \"attachments!: _\"\nFROM\n  messages m\n  LEFT JOIN attachments a ON a.message_id = m.id\n  LEFT JOIN files f ON f.id = a.file_id\nWHERE\n  m.id = ?\nGROUP BY\n  m.id\nLIMIT\n  1",
   "describe": {
     "columns": [
       {
@@ -15,7 +15,7 @@
         }
       },
       {
-        "name": "created_at",
+        "name": "created_at!",
         "ordinal": 1,
         "type_info": "Text",
         "origin": {
@@ -26,7 +26,7 @@
         }
       },
       {
-        "name": "updated_at",
+        "name": "updated_at!",
         "ordinal": 2,
         "type_info": "Text",
         "origin": {
@@ -37,7 +37,7 @@
         }
       },
       {
-        "name": "text",
+        "name": "text!",
         "ordinal": 3,
         "type_info": "Text",
         "origin": {
@@ -55,7 +55,7 @@
       }
     ],
     "parameters": {
-      "Right": 3
+      "Right": 1
     },
     "nullable": [
       null,
@@ -65,5 +65,5 @@
       null
     ]
   },
-  "hash": "5e26ac05a96102e422dd5e2cb942a885c00083f26752fad57a652ff14c6bc18d"
+  "hash": "9bbad5da99bf2551a9b8bfa6fea875a79c7f0f684711c7a6bb5be14698001141"
 }

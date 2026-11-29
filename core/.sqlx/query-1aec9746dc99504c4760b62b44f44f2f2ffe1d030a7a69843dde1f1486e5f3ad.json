@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "INSERT INTO files (id, path, size) VALUES (?, ?, ?) ON CONFLICT(path) DO UPDATE SET path = excluded.path RETURNING *",
+  "query": "INSERT INTO\n  files (id, path, size)\nVALUES\n  (?, ?, ?)\nON CONFLICT (path) DO UPDATE\nSET\n  path = excluded.path\nRETURNING\n  *",
   "describe": {
     "columns": [
       {
@@ -46,5 +46,5 @@
       false
     ]
   },
-  "hash": "eb1058e839b87006592c5ca5d76c4d99a5d3501ca7dce25156f390425c74a322"
+  "hash": "1aec9746dc99504c4760b62b44f44f2f2ffe1d030a7a69843dde1f1486e5f3ad"
 }

@@ -18,7 +18,7 @@ impl MessageStore {
         Self { db }
     }
 
-    pub async fn select(
+    pub async fn select_many(
         &self,
         chat_id: IdModel,
         id_cursor: Option<IdModel>,
@@ -29,40 +29,9 @@ impl MessageStore {
 
         let messages = if desc {
             let id_cursor = id_cursor.unwrap_or(IdModel::from(i64::MAX));
-            sqlx::query_as!(
+            sqlx::query_file_as!(
                 MessageRow,
-                r#"
-SELECT
-  m.id AS "id!",
-  m.created_at,
-  m.updated_at,
-  m.text,
-  json_group_array (
-    json_object (
-      'id',
-      a.id,
-      'name',
-      a.name,
-      'file',
-      json_object ('id', f.id, 'path', f.path, 'size', f.size)
-    )
-  ) FILTER (
-    WHERE
-      a.id IS NOT NULL
-  ) AS "attachments!: _"
-FROM
-  messages m
-  LEFT JOIN attachments a ON a.message_id = m.id
-  LEFT JOIN files f ON f.id = a.file_id
-WHERE
-  m.chat_id = ?
-  AND m.id < ?
-GROUP BY
-  m.id
-ORDER BY
-  m.id DESC
-LIMIT
-  ?"#,
+                "queries/messages_select_many_desc.sql",
                 chat_id,
                 id_cursor,
                 limit
@@ -71,40 +40,9 @@ LIMIT
             .await?
         } else {
             let id_cursor = id_cursor.unwrap_or(IdModel::from(-1_i64));
-            sqlx::query_as!(
+            sqlx::query_file_as!(
                 MessageRow,
-                r#"
-SELECT
-  m.id AS "id!",
-  m.created_at,
-  m.updated_at,
-  m.text,
-  json_group_array (
-    json_object (
-      'id',
-      a.id,
-      'name',
-      a.name,
-      'file',
-      json_object ('id', f.id, 'path', f.path, 'size', f.size)
-    )
-  ) FILTER (
-    WHERE
-      a.id IS NOT NULL
-  ) AS "attachments!: _"
-FROM
-  messages m
-  LEFT JOIN attachments a ON a.message_id = m.id
-  LEFT JOIN files f ON f.id = a.file_id
-WHERE
-  m.chat_id = ?
-  AND m.id > ?
-GROUP BY
-  m.id
-ORDER BY
-  m.id ASC
-LIMIT
-  ?"#,
+                "queries/messages_select_many_asc.sql",
                 chat_id,
                 id_cursor,
                 limit
@@ -118,42 +56,10 @@ LIMIT
         Ok(messages)
     }
 
-    pub async fn find(&self, id: IdModel) -> Result<Option<MessageModel>> {
-        let message = sqlx::query_as!(
-            MessageRow,
-            r#"
-SELECT
-  m.id AS "id!",
-  m.created_at AS "created_at!",
-  m.updated_at AS "updated_at!",
-  m.text AS "text!",
-  json_group_array (
-    json_object (
-      'id',
-      a.id,
-      'name',
-      a.name,
-      'file',
-      json_object ('id', f.id, 'path', f.path, 'size', f.size)
-    )
-  ) FILTER (
-    WHERE
-      a.id IS NOT NULL
-  ) AS "attachments!: _"
-FROM
-  messages m
-  LEFT JOIN attachments a ON a.message_id = m.id
-  LEFT JOIN files f ON f.id = a.file_id
-WHERE
-  m.id = ?
-GROUP BY
-  m.id
-LIMIT
-  1"#,
-            id
-        )
-        .fetch_optional(&self.db)
-        .await?;
+    pub async fn select_one(&self, id: IdModel) -> Result<Option<MessageModel>> {
+        let message = sqlx::query_file_as!(MessageRow, "queries/messages_select_one.sql", id)
+            .fetch_optional(&self.db)
+            .await?;
 
         let message = message.map(MessageRow::into_model);
 
@@ -211,46 +117,14 @@ LIMIT
 
     pub async fn update(&self, id: IdModel, text: Option<String>) -> Result<Option<MessageModel>> {
         if text.is_none() {
-            return self.find(id).await;
+            return self.select_one(id).await;
         }
 
         let updated_at = Utc::now();
 
-        let message = sqlx::query_as!(
+        let message = sqlx::query_file_as!(
             MessageRow,
-            r#"
-UPDATE messages
-SET
-  text = COALESCE(?, text),
-  updated_at = ?
-WHERE
-  id = ?
-RETURNING
-  id,
-  created_at,
-  updated_at,
-  text,
-  COALESCE(
-    (
-      SELECT
-        json_group_array (
-          json_object(
-            'id',
-            a.id,
-            'name',
-            a.name,
-            'file',
-            json_object('id', f.id, 'path', f.path, 'size', f.size)
-          )
-        )
-      FROM
-        attachments a
-        JOIN files f ON f.id = a.file_id
-      WHERE
-        a.message_id = messages.id
-    ),
-    json_array ()
-  ) AS "attachments!: _""#,
+            "queries/messages_update_one.sql",
             text,
             updated_at,
             id
@@ -262,42 +136,9 @@ RETURNING
     }
 
     pub async fn delete(&self, id: IdModel) -> Result<Option<MessageModel>> {
-        let message = sqlx::query_as!(
-            MessageRow,
-            r#"
-DELETE FROM messages
-WHERE
-  id = ?
-RETURNING
-  id AS "id!",
-  created_at,
-  updated_at,
-  text,
-  COALESCE(
-    (
-      SELECT
-        json_group_array (
-          json_object(
-            'id',
-            a.id,
-            'name',
-            a.name,
-            'file',
-            json_object('id', f.id, 'path', f.path, 'size', f.size)
-          )
-        )
-      FROM
-        attachments a
-        JOIN files f ON f.id = a.file_id
-      WHERE
-        a.message_id = messages.id
-    ),
-    json_array ()
-  ) AS "attachments!: _""#,
-            id
-        )
-        .fetch_optional(&self.db)
-        .await?;
+        let message = sqlx::query_file_as!(MessageRow, "queries/messages_delete_one.sql", id)
+            .fetch_optional(&self.db)
+            .await?;
 
         Ok(message.map(MessageRow::into_model))
     }
@@ -379,12 +220,12 @@ mod tests {
         }
 
         let messages_asc = ms
-            .select(chat_id, None, i64::MAX as usize, false)
+            .select_many(chat_id, None, i64::MAX as usize, false)
             .await
             .unwrap();
 
         let messages_desc = ms
-            .select(chat_id, None, i64::MAX as usize, true)
+            .select_many(chat_id, None, i64::MAX as usize, true)
             .await
             .unwrap();
 
@@ -495,7 +336,7 @@ mod tests {
         let updated_text = "Update text".to_owned();
         ms.update(id, Some(updated_text.clone())).await.unwrap();
 
-        let message = ms.find(id).await.unwrap().unwrap();
+        let message = ms.select_one(id).await.unwrap().unwrap();
 
         assert_eq!(message.id, id);
         assert_eq!(message.created_at, created_at);
@@ -532,7 +373,7 @@ mod tests {
         }
 
         let messages = ms
-            .select(chat_id, None, i64::MAX as usize, false)
+            .select_many(chat_id, None, i64::MAX as usize, false)
             .await
             .unwrap();
 
@@ -541,7 +382,7 @@ mod tests {
         }
 
         let messages = ms
-            .select(chat_id, None, i64::MAX as usize, false)
+            .select_many(chat_id, None, i64::MAX as usize, false)
             .await
             .unwrap();
 

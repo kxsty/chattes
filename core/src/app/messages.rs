@@ -48,7 +48,7 @@ impl Messages {
 
         let messages = self
             .msg_store
-            .select(chat_id, id, request.limit as usize, request.desc)
+            .select_many(chat_id, id, request.limit as usize, request.desc)
             .await?;
         let response = messages.into_iter().map(Message::from).collect();
 
@@ -64,7 +64,7 @@ impl Messages {
 
         let id = IdModel::from(request.id);
 
-        let message = self.msg_store.find(id).await?;
+        let message = self.msg_store.select_one(id).await?;
         let response = message.map(Message::from);
 
         Ok(response)
@@ -109,7 +109,8 @@ impl Messages {
 
         let chat = self
             .chat_store
-            .update(chat_id, None, Some(Some(message))).await?
+            .update(chat_id, None, Some(Some(message)))
+            .await?
             .expect("Chat should exist");
 
         message = chat.last_message.expect("Last message should exist");

@@ -1,10 +1,10 @@
 {
   "db_name": "SQLite",
-  "query": "\nSELECT\n  m.id AS \"id!\",\n  m.created_at AS \"created_at!\",\n  m.updated_at AS \"updated_at!\",\n  m.text AS \"text!\",\n  json_group_array (\n    json_object (\n      'id',\n      a.id,\n      'name',\n      a.name,\n      'file',\n      json_object ('id', f.id, 'path', f.path, 'size', f.size)\n    )\n  ) FILTER (\n    WHERE\n      a.id IS NOT NULL\n  ) AS \"attachments!: _\"\nFROM\n  messages m\n  LEFT JOIN attachments a ON a.message_id = m.id\n  LEFT JOIN files f ON f.id = a.file_id\nWHERE\n  m.id = ?\nGROUP BY\n  m.id\nLIMIT\n  1",
+  "query": "UPDATE messages\nSET\n  text = COALESCE(?, text),\n  updated_at = ?\nWHERE\n  id = ?\nRETURNING\n  id,\n  created_at,\n  updated_at,\n  text,\n  COALESCE(\n    (\n      SELECT\n        json_group_array(\n          json_object(\n            'id',\n            a.id,\n            'name',\n            a.name,\n            'file',\n            json_object('id', f.id, 'path', f.path, 'size', f.size)\n          )\n        )\n      FROM\n        attachments a\n        JOIN files f ON f.id = a.file_id\n      WHERE\n        a.message_id = messages.id\n    ),\n    json_array()\n  ) AS \"attachments!: _\"",
   "describe": {
     "columns": [
       {
-        "name": "id!",
+        "name": "id",
         "ordinal": 0,
         "type_info": "Integer",
         "origin": {
@@ -15,7 +15,7 @@
         }
       },
       {
-        "name": "created_at!",
+        "name": "created_at",
         "ordinal": 1,
         "type_info": "Text",
         "origin": {
@@ -26,7 +26,7 @@
         }
       },
       {
-        "name": "updated_at!",
+        "name": "updated_at",
         "ordinal": 2,
         "type_info": "Text",
         "origin": {
@@ -37,7 +37,7 @@
         }
       },
       {
-        "name": "text!",
+        "name": "text",
         "ordinal": 3,
         "type_info": "Text",
         "origin": {
@@ -55,15 +55,15 @@
       }
     ],
     "parameters": {
-      "Right": 1
+      "Right": 3
     },
     "nullable": [
-      null,
+      false,
       false,
       false,
       false,
       null
     ]
   },
-  "hash": "d0f51a03f5989ce0aefaf0b16771ecaa6d49109f260ac10fd5a78dbc81cab871"
+  "hash": "ae855e7bd916ae0e43742540d3092250e4d9a0230cc1f0add1ab650409165167"
 }

@@ -34,12 +34,9 @@ impl FileStore {
         let size = size as u64;
 
         // Return existing record if path violates path's unique constraints
-        let row = sqlx::query_as!(
+        let row = sqlx::query_file_as!(
             FileRow,
-            "\
-INSERT INTO files (id, path, size) VALUES (?, ?, ?) \
-ON CONFLICT(path) DO UPDATE SET path = excluded.path \
-RETURNING *",
+            "queries/files_insert_one.sql",
             id,
             path.to_string_lossy(),
             i64::try_from(size).expect("Size should be less than i64::MAX")

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "\nSELECT\n  m.id AS \"id!\",\n  m.created_at,\n  m.updated_at,\n  m.text,\n  json_group_array (\n    json_object (\n      'id',\n      a.id,\n      'name',\n      a.name,\n      'file',\n      json_object ('id', f.id, 'path', f.path, 'size', f.size)\n    )\n  ) FILTER (\n    WHERE\n      a.id IS NOT NULL\n  ) AS \"attachments!: _\"\nFROM\n  messages m\n  LEFT JOIN attachments a ON a.message_id = m.id\n  LEFT JOIN files f ON f.id = a.file_id\nWHERE\n  m.chat_id = ?\n  AND m.id < ?\nGROUP BY\n  m.id\nORDER BY\n  m.id DESC\nLIMIT\n  ?",
+  "query": "SELECT\n  m.id AS \"id!\",\n  m.created_at,\n  m.updated_at,\n  m.text,\n  json_group_array(\n    json_object(\n      'id',\n      a.id,\n      'name',\n      a.name,\n      'file',\n      json_object('id', f.id, 'path', f.path, 'size', f.size)\n    )\n  ) FILTER (\n    WHERE\n      a.id IS NOT NULL\n  ) AS \"attachments!: _\"\nFROM\n  messages m\n  LEFT JOIN attachments a ON a.message_id = m.id\n  LEFT JOIN files f ON f.id = a.file_id\nWHERE\n  m.chat_id = ?\n  AND m.id > ?\nGROUP BY\n  m.id\nORDER BY\n  m.id ASC\nLIMIT\n  ?",
   "describe": {
     "columns": [
       {
@@ -65,5 +65,5 @@
       null
     ]
   },
-  "hash": "72765290c1c74d0cc4ce9b42f984d150b7d200d82c3ec217410e4d5e9646ba80"
+  "hash": "101dd73c8f2f18c7597ed1f16b6b6b1a44040c3f6030cc195d698a25f8d813ee"
 }

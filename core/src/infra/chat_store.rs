@@ -14,7 +14,7 @@ impl ChatStore {
         Self { db }
     }
 
-    pub async fn select(
+    pub async fn select_many(
         &self,
         last_message_id_cursor: Option<IdModel>,
         desc: bool,
@@ -24,52 +24,9 @@ impl ChatStore {
 
         let chats = if desc {
             let last_message_id_cursor = last_message_id_cursor.unwrap_or(IdModel::from(i64::MAX));
-            sqlx::query_as!(
+            sqlx::query_file_as!(
                 ChatRow,
-                r#"
-SELECT
-  c.id AS "id!",
-  c.name AS "name!",
-  CASE
-    WHEN m.id IS NOT NULL THEN json_object(
-      'id',
-      m.id,
-      'created_at',
-      m.created_at,
-      'updated_at',
-      m.updated_at,
-      'text',
-      m.text,
-      'attachments',
-      json_group_array(
-        json_object(
-          'id',
-          a.id,
-          'name',
-          a.name,
-          'file',
-          json_object('id', f.id, 'path', f.path, 'size', f.size)
-        )
-      ) FILTER (
-        WHERE
-          a.id IS NOT NULL
-      )
-    )
-  END AS "last_message: _"
-FROM
-  chats c
-  LEFT JOIN messages m ON m.id = c.last_message_id
-  LEFT JOIN attachments a ON a.message_id = m.id
-  LEFT JOIN files f ON f.id = a.file_id
-WHERE
-  c.last_message_id IS NULL
-  OR c.last_message_id < ?
-GROUP BY
-  c.id
-ORDER BY
-  c.last_message_id DESC
-LIMIT
-  ?"#,
+                "queries/chats_select_many_desc.sql",
                 last_message_id_cursor,
                 limit
             )
@@ -77,52 +34,9 @@ LIMIT
             .await?
         } else {
             let last_message_id_cursor = last_message_id_cursor.unwrap_or(IdModel::from(-1_i64));
-            sqlx::query_as!(
+            sqlx::query_file_as!(
                 ChatRow,
-                r#"
-SELECT
-  c.id AS "id!",
-  c.name AS "name!",
-  CASE
-    WHEN m.id IS NOT NULL THEN json_object(
-      'id',
-      m.id,
-      'created_at',
-      m.created_at,
-      'updated_at',
-      m.updated_at,
-      'text',
-      m.text,
-      'attachments',
-      json_group_array(
-        json_object(
-          'id',
-          a.id,
-          'name',
-          a.name,
-          'file',
-          json_object('id', f.id, 'path', f.path, 'size', f.size)
-        )
-      ) FILTER (
-        WHERE
-          a.id IS NOT NULL
-      )
-    )
-  END AS "last_message: _"
-FROM
-  chats c
-  LEFT JOIN messages m ON m.id = c.last_message_id
-  LEFT JOIN attachments a ON a.message_id = m.id
-  LEFT JOIN files f ON f.id = a.file_id
-WHERE
-  c.last_message_id IS NULL
-  OR c.last_message_id > ?
-GROUP BY
-  c.id
-ORDER BY
-  c.last_message_id ASC
-LIMIT
-  ?"#,
+                "queries/chats_select_many_asc.sql",
                 last_message_id_cursor,
                 limit
             )
@@ -134,53 +48,9 @@ LIMIT
     }
 
     pub async fn find(&self, id: IdModel) -> Result<Option<ChatModel>> {
-        let chat = sqlx::query_as!(
-            ChatRow,
-            r#"
-SELECT
-  c.id AS "id!",
-  c.name AS "name!",
-  CASE
-    WHEN m.id IS NOT NULL THEN json_object(
-      'id',
-      m.id,
-      'created_at',
-      m.created_at,
-      'updated_at',
-      m.updated_at,
-      'text',
-      m.text,
-      'attachments',
-      json_group_array(
-        json_object(
-          'id',
-          a.id,
-          'name',
-          a.name,
-          'file',
-          json_object('id', f.id, 'path', f.path, 'size', f.size)
-        )
-      ) FILTER (
-        WHERE
-          a.id IS NOT NULL
-      )
-    )
-  END AS "last_message: _"
-FROM
-  chats c
-  LEFT JOIN messages m ON m.id = c.last_message_id
-  LEFT JOIN attachments a ON a.message_id = m.id
-  LEFT JOIN files f ON f.id = a.file_id
-WHERE
-  c.id = ?
-GROUP BY
-  m.id
-LIMIT
-  1"#,
-            id
-        )
-        .fetch_optional(&self.db)
-        .await?;
+        let chat = sqlx::query_file_as!(ChatRow, "queries/chats_select_one.sql", id)
+            .fetch_optional(&self.db)
+            .await?;
 
         Ok(chat.map(ChatRow::into_model))
     }
@@ -423,7 +293,7 @@ mod tests {
         )
         .await;
         let store = ChatStore::new(pool);
-        let chats = store.select(None, false, 10).await.unwrap();
+        let chats = store.select_many(None, false, 10).await.unwrap();
         assert_eq!(chats.len(), 3);
         assert_eq!(chats[0].name, "first");
         assert_eq!(chats[2].name, "third");
@@ -460,7 +330,7 @@ mod tests {
         )
         .await;
         let store = ChatStore::new(pool);
-        let chats = store.select(None, true, 10).await.unwrap();
+        let chats = store.select_many(None, true, 10).await.unwrap();
         assert_eq!(chats.len(), 3);
         assert_eq!(chats[0].name, "third");
         assert_eq!(chats[2].name, "first");
@@ -498,7 +368,7 @@ mod tests {
         .await;
         let store = ChatStore::new(pool);
         let chats = store
-            .select(Some(IdModel::from(20_u64)), false, 10)
+            .select_many(Some(IdModel::from(20_u64)), false, 10)
             .await
             .unwrap();
         assert_eq!(chats.len(), 1);
@@ -527,7 +397,7 @@ mod tests {
         )
         .await;
         let store = ChatStore::new(pool);
-        let chats = store.select(None, false, 1).await.unwrap();
+        let chats = store.select_many(None, false, 1).await.unwrap();
         assert_eq!(chats.len(), 1);
     }
 
@@ -535,7 +405,7 @@ mod tests {
     async fn select_empty() {
         let pool = setup().await;
         let store = ChatStore::new(pool);
-        assert!(store.select(None, false, 10).await.unwrap().is_empty());
+        assert!(store.select_many(None, false, 10).await.unwrap().is_empty());
     }
 
     #[tokio::test]

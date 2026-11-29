@@ -21,9 +21,10 @@ impl Chats {
     pub async fn list(&self, request: ListChats) -> Result<Vec<Chat>> {
         let last_message_id_cursor = request.last_message_id_cursor.map(IdModel::from);
 
-        let chats =
-            self.chat_store
-                .select(last_message_id_cursor, request.desc, request.limit as usize).await?;
+        let chats = self
+            .chat_store
+            .select_many(last_message_id_cursor, request.desc, request.limit as usize)
+            .await?;
         let response = chats.into_iter().map(Chat::from).collect();
 
         Ok(response)

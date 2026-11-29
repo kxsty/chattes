@@ -1,10 +1,10 @@
 {
   "db_name": "SQLite",
-  "query": "\nUPDATE messages\nSET\n  text = COALESCE(?, text),\n  updated_at = ?\nWHERE\n  id = ?\nRETURNING\n  id,\n  created_at,\n  updated_at,\n  text,\n  COALESCE(\n    (\n      SELECT\n        json_group_array (\n          json_object(\n            'id',\n            a.id,\n            'name',\n            a.name,\n            'file',\n            json_object('id', f.id, 'path', f.path, 'size', f.size)\n          )\n        )\n      FROM\n        attachments a\n        JOIN files f ON f.id = a.file_id\n      WHERE\n        a.message_id = messages.id\n    ),\n    json_array ()\n  ) AS \"attachments!: _\"",
+  "query": "SELECT\n  m.id AS \"id!\",\n  m.created_at,\n  m.updated_at,\n  m.text,\n  json_group_array(\n    json_object(\n      'id',\n      a.id,\n      'name',\n      a.name,\n      'file',\n      json_object('id', f.id, 'path', f.path, 'size', f.size)\n    )\n  ) FILTER (\n    WHERE\n      a.id IS NOT NULL\n  ) AS \"attachments!: _\"\nFROM\n  messages m\n  LEFT JOIN attachments a ON a.message_id = m.id\n  LEFT JOIN files f ON f.id = a.file_id\nWHERE\n  m.chat_id = ?\n  AND m.id < ?\nGROUP BY\n  m.id\nORDER BY\n  m.id DESC\nLIMIT\n  ?",
   "describe": {
     "columns": [
       {
-        "name": "id",
+        "name": "id!",
         "ordinal": 0,
         "type_info": "Integer",
         "origin": {
@@ -58,12 +58,12 @@
       "Right": 3
     },
     "nullable": [
-      false,
+      null,
       false,
       false,
       false,
       null
     ]
   },
-  "hash": "d2dcad381cbcf1dad5838ca44317b6010b48fbab9b2f67f90728bc28a04f04e7"
+  "hash": "5fd4dfa1e03a9b3574866e1f73168dfb0d609be0145b0fbb714b3d063f2032e7"
 }

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "\nDELETE FROM messages\nWHERE\n  id = ?\nRETURNING\n  id AS \"id!\",\n  created_at,\n  updated_at,\n  text,\n  COALESCE(\n    (\n      SELECT\n        json_group_array (\n          json_object(\n            'id',\n            a.id,\n            'name',\n            a.name,\n            'file',\n            json_object('id', f.id, 'path', f.path, 'size', f.size)\n          )\n        )\n      FROM\n        attachments a\n        JOIN files f ON f.id = a.file_id\n      WHERE\n        a.message_id = messages.id\n    ),\n    json_array ()\n  ) AS \"attachments!: _\"",
+  "query": "DELETE FROM messages\nWHERE\n  id = ?\nRETURNING\n  id AS \"id!\",\n  created_at,\n  updated_at,\n  text,\n  COALESCE(\n    (\n      SELECT\n        json_group_array(\n          json_object(\n            'id',\n            a.id,\n            'name',\n            a.name,\n            'file',\n            json_object('id', f.id, 'path', f.path, 'size', f.size)\n          )\n        )\n      FROM\n        attachments a\n        JOIN files f ON f.id = a.file_id\n      WHERE\n        a.message_id = messages.id\n    ),\n    json_array()\n  ) AS \"attachments!: _\"",
   "describe": {
     "columns": [
       {
@@ -65,5 +65,5 @@
       null
     ]
   },
-  "hash": "099928020bef455583b9936c9241ba188b74e93d1fa04ad61e4ae840a605b329"
+  "hash": "c716f1397d395e4478564245c7538f7131451ef2292dee10d02561b515c23d0c"
 }
