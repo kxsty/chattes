@@ -33,7 +33,7 @@ impl Chats {
     pub async fn read(&self, request: ReadChat) -> Result<Option<Chat>> {
         let id = IdModel::from(request.id);
 
-        let chat = self.chat_store.find(id).await?;
+        let chat = self.chat_store.select_one(id).await?;
         let response = chat.map(Chat::from);
 
         Ok(response)

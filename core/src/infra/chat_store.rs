@@ -47,7 +47,7 @@ impl ChatStore {
         Ok(chats.into_iter().map(ChatRow::into_model).collect())
     }
 
-    pub async fn find(&self, id: IdModel) -> Result<Option<ChatModel>> {
+    pub async fn select_one(&self, id: IdModel) -> Result<Option<ChatModel>> {
         let chat = sqlx::query_file_as!(ChatRow, "queries/chats_select_one.sql", id)
             .fetch_optional(&self.db)
             .await?;
@@ -111,7 +111,7 @@ impl ChatStore {
         }
 
         tx.commit().await?;
-        self.find(id).await
+        self.select_one(id).await
     }
 
     pub async fn delete(&self, id: IdModel) -> Result<bool> {
@@ -204,7 +204,7 @@ mod tests {
     async fn get_message(pool: &SqlitePool, msg_id: IdModel, chat_id: IdModel) -> MessageModel {
         let store = ChatStore::new(pool.clone());
         let msg = store
-            .find(chat_id)
+            .select_one(chat_id)
             .await
             .unwrap()
             .unwrap()
@@ -250,7 +250,7 @@ mod tests {
         seed_chat(&pool, chat_id, "test").await;
         seed_message(&pool, msg_id, chat_id, "hi", dt(2024, 1, 1)).await;
         let store = ChatStore::new(pool);
-        let found = store.find(chat_id).await.unwrap().unwrap();
+        let found = store.select_one(chat_id).await.unwrap().unwrap();
         assert_eq!(found.name, "test");
         assert_eq!(found.last_message.unwrap().text, "hi");
     }
@@ -259,7 +259,13 @@ mod tests {
     async fn find_missing() {
         let pool = setup().await;
         let store = ChatStore::new(pool);
-        assert!(store.find(IdModel::from(999_u64)).await.unwrap().is_none());
+        assert!(
+            store
+                .select_one(IdModel::from(999_u64))
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[tokio::test]
