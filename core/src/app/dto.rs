@@ -10,10 +10,10 @@ int compareTo(Chat other) {
         return 0;
     }
     if (lastMessage == null) {
-        return 1;
+        return -1;
     }
     if (other.lastMessage == null) {
-        return -1;
+        return 1;
     }
 
     final lastMessageCmp = lastMessage!.compareTo(other.lastMessage!);
