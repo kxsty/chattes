@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::{borrow::Borrow, cmp::Ordering};
+use std::cmp::Ordering;
 
 use crate::domain::{attachment::AttachmentModel, datetime::DateTimeModel, id::IdModel};
 
@@ -29,11 +29,5 @@ impl PartialOrd for MessageModel {
 impl Ord for MessageModel {
     fn cmp(&self, other: &Self) -> Ordering {
         self.id.cmp(&other.id)
-    }
-}
-
-impl Borrow<IdModel> for MessageModel {
-    fn borrow(&self) -> &IdModel {
-        &self.id
     }
 }
