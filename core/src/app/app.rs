@@ -28,7 +28,7 @@ impl App {
 
         let db = init_database(&dir).await?;
 
-        let chat_store = Arc::new(ChatStore::new(&dir)?);
+        let chat_store = Arc::new(ChatStore::new(db.clone()));
         let msg_store = Arc::new(MessageStore::new(db.clone()));
 
         dir.push("attachments");
@@ -82,6 +82,7 @@ mod test {
                 .create(CreateChat {
                     name: i.to_string(),
                 })
+                .await
                 .unwrap();
 
             chat.last_message = Some(
@@ -104,6 +105,7 @@ mod test {
                 limit: COUNT,
                 desc: false,
             })
+            .await
             .unwrap();
 
         assert_eq!(chat_list.len(), chat_list_asc.len());
@@ -117,6 +119,7 @@ mod test {
                 limit: COUNT,
                 desc: true,
             })
+            .await
             .unwrap();
 
         assert_eq!(chat_list.len(), chat_list_desc.len());
@@ -139,6 +142,7 @@ mod test {
             .create(CreateChat {
                 name: "messages_list_correct_order".to_string(),
             })
+            .await
             .unwrap();
 
         let mut msg_list = Vec::with_capacity(COUNT as usize);

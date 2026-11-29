@@ -1,25 +1,17 @@
-use std::cmp::Ordering;
-use std::fs;
-use std::path::{Path, PathBuf};
+use sqlx::SqlitePool;
 
 use crate::domain::chat::ChatModel;
 use crate::domain::id::IdModel;
 use crate::domain::message::MessageModel;
 use crate::infra::error::Result;
-use crate::infra::fs_utils::{
-    DirEntryNames, deserialize_from_file, ensure_parents_exist, serialize_to_file,
-};
 
 pub struct ChatStore {
-    path: PathBuf,
+    db: SqlitePool,
 }
 
 impl ChatStore {
-    pub fn new(app_path: &Path) -> Result<Self> {
-        let path = app_path.join("chats");
-        fs::create_dir_all(&path)?;
-
-        Ok(Self { path })
+    pub fn new(db: SqlitePool) -> Self {
+        Self { db }
     }
 
     pub async fn select(
@@ -28,49 +20,163 @@ impl ChatStore {
         desc: bool,
         limit: usize,
     ) -> Result<Vec<ChatModel>> {
-        let last_message_id_cursor = last_message_id_cursor
-            .unwrap_or_else(|| IdModel::from(if desc { u64::MAX } else { u64::MIN }));
+        let limit = i64::try_from(limit).expect("Limit should be less than i64::MAX");
 
-        let ordering = if desc {
-            Ordering::Less
+        let chats = if desc {
+            let last_message_id_cursor = last_message_id_cursor.unwrap_or(IdModel::from(i64::MAX));
+            sqlx::query_as!(
+                ChatRow,
+                r#"
+SELECT
+  c.id AS "id!",
+  c.name AS "name!",
+  json_object(
+    'id',
+    m.id,
+    'created_at',
+    m.created_at,
+    'updated_at',
+    m.updated_at,
+    'text',
+    m.text,
+    'attachments',
+    json_group_array(
+      json_object(
+        'id',
+        a.id,
+        'name',
+        a.name,
+        'file',
+        json_object('id', f.id, 'path', f.path, 'size', f.size)
+      )
+    ) FILTER (
+      WHERE
+        a.id IS NOT NULL
+    )
+  ) AS "last_message: _"
+FROM
+  chats c
+  LEFT JOIN messages m ON m.id = c.last_message_id
+  LEFT JOIN attachments a ON a.message_id = m.id
+  LEFT JOIN files f ON f.id = a.file_id
+WHERE
+  c.last_message_id < ?
+GROUP BY
+  c.id
+ORDER BY
+  c.last_message_id DESC
+LIMIT
+  ?"#,
+                last_message_id_cursor,
+                limit
+            )
+            .fetch_all(&self.db)
+            .await?
         } else {
-            Ordering::Greater
+            let last_message_id_cursor = last_message_id_cursor.unwrap_or(IdModel::from(-1_i64));
+            sqlx::query_as!(
+                ChatRow,
+                r#"
+SELECT
+  c.id AS "id!",
+  c.name AS "name!",
+  json_object(
+    'id',
+    m.id,
+    'created_at',
+    m.created_at,
+    'updated_at',
+    m.updated_at,
+    'text',
+    m.text,
+    'attachments',
+    json_group_array(
+      json_object(
+        'id',
+        a.id,
+        'name',
+        a.name,
+        'file',
+        json_object('id', f.id, 'path', f.path, 'size', f.size)
+      )
+    ) FILTER (
+      WHERE
+        a.id IS NOT NULL
+    )
+  ) AS "last_message: _"
+FROM
+  chats c
+  LEFT JOIN messages m ON m.id = c.last_message_id
+  LEFT JOIN attachments a ON a.message_id = m.id
+  LEFT JOIN files f ON f.id = a.file_id
+WHERE
+  c.last_message_id > ?
+GROUP BY
+  c.id
+ORDER BY
+  c.last_message_id ASC
+LIMIT
+  ?"#,
+                last_message_id_cursor,
+                limit
+            )
+            .fetch_all(&self.db)
+            .await?
         };
 
-        let mut chats = Vec::with_capacity(limit);
-
-        for id in DirEntryNames::<IdModel>::new(&self.path)? {
-            let id = id?;
-
-            let Some(chat) = self.find(id).await? else {
-                continue;
-            };
-
-            let Some(last_message) = &chat.last_message else {
-                chats.push(chat);
-                continue;
-            };
-
-            if last_message.id.cmp(&last_message_id_cursor) == ordering {
-                chats.push(chat);
-            }
-        }
-
-        if desc {
-            chats.sort_unstable_by(|a, b| b.cmp(a));
-        } else {
-            chats.sort_unstable();
-        }
-
-        chats.truncate(limit);
-
-        Ok(chats)
+        Ok(chats.into_iter().map(ChatRow::into_model).collect())
     }
 
     pub async fn find(&self, id: IdModel) -> Result<Option<ChatModel>> {
-        let path = self.chat_fpath(id);
+        let chat = sqlx::query_as!(
+            ChatRow,
+            r#"
+SELECT
+  c.id AS "id!",
+  c.name AS "name!",
+  CASE
+    WHEN m.id IS NOT NULL THEN json_object(
+      'id',
+      m.id,
+      'created_at',
+      m.created_at,
+      'updated_at',
+      m.updated_at,
+      'text',
+      m.text,
+      'attachments',
+      json_group_array(
+        json_object(
+          'id',
+          a.id,
+          'name',
+          a.name,
+          'file',
+          json_object('id', f.id, 'path', f.path, 'size', f.size)
+        )
+      ) FILTER (
+        WHERE
+          a.id IS NOT NULL
+      )
+    )
+  END AS "last_message: _"
+FROM
+  chats c
+  LEFT JOIN messages m ON m.id = c.last_message_id
+  LEFT JOIN attachments a ON a.message_id = m.id
+  LEFT JOIN files f ON f.id = a.file_id
+WHERE
+  c.id = ?
+GROUP BY
+  m.id
+LIMIT
+  1"#,
+            id
+        )
+        .fetch_optional(&self.db)
+        .await?;
 
-        deserialize_from_file(path)
+        Ok(chat.map(ChatRow::into_model))
     }
 
     pub async fn insert(
@@ -79,17 +185,20 @@ impl ChatStore {
         name: String,
         last_message: Option<MessageModel>,
     ) -> Result<ChatModel> {
-        let path = ensure_parents_exist(self.chat_fpath(id))?;
+        sqlx::query!(
+            "INSERT INTO chats (id, name, last_message_id) VALUES (?, ?, ?)",
+            id,
+            name,
+            last_message.as_ref().map(|m| m.id)
+        )
+        .execute(&self.db)
+        .await?;
 
-        let chat = ChatModel {
+        Ok(ChatModel {
             id,
             name,
             last_message,
-        };
-
-        serialize_to_file(path, &chat)?;
-
-        Ok(chat)
+        })
     }
 
     #[allow(clippy::option_option)]
@@ -99,52 +208,70 @@ impl ChatStore {
         name: Option<String>,
         last_message: Option<Option<MessageModel>>,
     ) -> Result<Option<ChatModel>> {
-        let path = self.chat_fpath(id);
+        let mut tx = self.db.begin().await?;
 
-        let Some(mut chat): Option<ChatModel> = deserialize_from_file(&path)? else {
+        let exists = sqlx::query_scalar!("SELECT EXISTS(SELECT 1 FROM chats WHERE id = ?)", id)
+            .fetch_one(&mut *tx)
+            .await?;
+
+        if exists == 0 {
             return Ok(None);
-        };
-
-        let mut updated = false;
-        if let Some(name) = name
-            && name != chat.name
-        {
-            chat.name = name;
-            updated = true;
         }
 
-        if let Some(last_message) = last_message
-            && chat.last_message != last_message
-        {
-            chat.last_message = last_message;
-            updated = true;
+        if let Some(name) = name {
+            sqlx::query!("UPDATE chats SET name = ? WHERE id = ?", name, id)
+                .execute(&mut *tx)
+                .await?;
         }
 
-        if updated {
-            serialize_to_file(&path, &chat)?;
+        if let Some(last_message) = last_message {
+            sqlx::query!(
+                "UPDATE chats SET last_message_id = ? WHERE id = ?",
+                last_message.map(|m| m.id),
+                id
+            )
+            .execute(&mut *tx)
+            .await?;
         }
 
-        Ok(Some(chat))
+        tx.commit().await?;
+        self.find(id).await
     }
 
     pub async fn delete(&self, id: IdModel) -> Result<bool> {
-        let path = self.chat_fpath(id);
-        if !path.try_exists()? {
-            return Ok(false);
-        }
+        let result = sqlx::query!("DELETE FROM chats WHERE id = ?", id)
+            .execute(&self.db)
+            .await?;
 
-        if let Some(parent) = path.parent() {
-            fs::remove_dir_all(parent)?;
-        }
-
-        Ok(true)
+        Ok(result.rows_affected() > 0)
     }
 
     pub async fn exists(&self, id: IdModel) -> Result<bool> {
-        Ok(self.chat_fpath(id).try_exists()?)
-    }
+        let exists = sqlx::query_scalar!("SELECT EXISTS(SELECT 1 FROM chats WHERE id = ?)", id)
+            .fetch_one(&self.db)
+            .await?;
 
-    fn chat_fpath(&self, id: IdModel) -> PathBuf {
-        self.path.join(id.to_string()).join("data.yaml")
+        Ok(exists != 0)
+    }
+}
+
+struct ChatRow {
+    id: IdModel,
+    name: String,
+    last_message: Option<String>,
+}
+
+impl ChatRow {
+    fn into_model(self) -> ChatModel {
+        let last_message = self.last_message.map(|json| {
+            serde_json::from_str(&json)
+                .unwrap_or_else(|e| panic!("Database should contain valid JSON {json}: {e}"))
+        });
+
+        ChatModel {
+            id: self.id,
+            name: self.name,
+            last_message,
+        }
     }
 }
