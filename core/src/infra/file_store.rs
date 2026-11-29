@@ -31,7 +31,7 @@ impl FileStore {
 
         // Return existing record if path violates path's unique constraints
         let row = sqlx::query_as!(
-            Row,
+            FileRow,
             "\
 INSERT INTO files (id, path, size) VALUES (?, ?, ?) \
 ON CONFLICT(path) DO UPDATE SET path = excluded.path \
@@ -49,7 +49,7 @@ RETURNING *",
     }
 
     pub async fn delete(&self, id: IdModel) -> Result<Option<FileModel>> {
-        let row = sqlx::query_as!(Row, "DELETE FROM files WHERE id = ? RETURNING *", id)
+        let row = sqlx::query_as!(FileRow, r#"DELETE FROM files WHERE id = ? RETURNING id as "id!", path, size"#, id)
             .fetch_optional(&self.db)
             .await?;
 
@@ -71,13 +71,13 @@ RETURNING *",
     }
 }
 
-struct Row {
+struct FileRow {
     id: IdModel,
     path: String,
     size: i64,
 }
 
-impl Row {
+impl FileRow {
     fn into_model(self) -> FileModel {
         FileModel {
             id: self.id,
