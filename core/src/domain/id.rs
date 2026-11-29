@@ -3,12 +3,12 @@ use std::{
     str::FromStr,
 };
 
-use ferroid::{base32, id::SnowflakeDiscordId, serde::snow_as_base32};
+use ferroid::{base32, id::SnowflakeDiscordId, serde::snow_as_int};
 use serde::{Deserialize, Serialize};
 use sqlx::{Sqlite, encode::IsNull, error::BoxDynError, sqlite::SqliteArgumentsBuffer};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub struct IdModel(#[serde(with = "snow_as_base32")] pub SnowflakeDiscordId);
+pub struct IdModel(#[serde(with = "snow_as_int")] pub SnowflakeDiscordId);
 
 impl From<u64> for IdModel {
     fn from(value: u64) -> Self {
