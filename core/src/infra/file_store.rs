@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::{fs, io};
 
+use serde::Deserialize;
 use sqlx::SqlitePool;
 use tempfile::NamedTempFile;
 
@@ -106,14 +107,15 @@ RETURNING *",
     }
 }
 
-struct FileRow {
+#[derive(Deserialize)]
+pub struct FileRow {
     id: IdModel,
     path: String,
     size: i64,
 }
 
 impl FileRow {
-    fn into_model(self) -> FileModel {
+    pub fn into_model(self) -> FileModel {
         FileModel {
             id: self.id,
             path: PathBuf::from(self.path),

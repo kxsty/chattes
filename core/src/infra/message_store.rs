@@ -1,15 +1,13 @@
-use std::path::PathBuf;
-
 use chrono::Utc;
 use serde::Deserialize;
 use sqlx::{QueryBuilder, SqlitePool};
 
 use crate::domain::attachment::AttachmentModel;
 use crate::domain::datetime::DateTimeModel;
-use crate::domain::file::FileModel;
 use crate::domain::id::IdModel;
 use crate::domain::message::MessageModel;
 use crate::infra::error::Result;
+use crate::infra::file_store::FileRow;
 
 pub struct MessageStore {
     db: SqlitePool,
@@ -334,9 +332,7 @@ impl MessageRow {
 #[derive(Deserialize)]
 struct AttachmentRow {
     id: IdModel,
-    file_id: IdModel,
-    file_path: String,
-    file_size: i64,
+    file: FileRow,
     name: String,
 }
 
@@ -344,11 +340,7 @@ impl AttachmentRow {
     fn into_model(self) -> AttachmentModel {
         AttachmentModel {
             id: self.id,
-            file: FileModel {
-                id: self.file_id,
-                path: PathBuf::from(self.file_path),
-                size: self.file_size.cast_unsigned(),
-            },
+            file: self.file.into_model(),
             name: self.name,
         }
     }
