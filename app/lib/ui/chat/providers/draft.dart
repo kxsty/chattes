@@ -77,6 +77,8 @@ class DraftTextNotifier extends AsyncNotifier<String?> {
     }
 
     if (value == null) {
+      _saveDebouncer.cancel();
+
       final instance = await SharedPreferences.getInstance();
       instance.remove(_key);
 
@@ -121,6 +123,8 @@ class DraftAttachmentsNotifier extends AsyncNotifier<List<String>?> {
     }
 
     if (value == null) {
+      _saveDebouncer.cancel();
+
       final instance = await SharedPreferences.getInstance();
       instance.remove(_key);
 
